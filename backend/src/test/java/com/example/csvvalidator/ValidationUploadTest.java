@@ -6,8 +6,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -51,56 +59,88 @@ class ValidationUploadTest {
 
     @Test
     void sampleReturnsAndPersistsOneTaskWithAllSixRows() throws Exception {
-        var response = upload(Files.readAllBytes(Path.of("../samples/sample.csv")))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.fileName").value("sample.csv"))
-                .andExpect(jsonPath("$.totalCount").value(6))
-                .andExpect(jsonPath("$.validCount").value(3))
-                .andExpect(jsonPath("$.invalidCount").value(3))
-                .andExpect(jsonPath("$.records[2].email").value("ZHANGSAN@example.com"))
-                .andExpect(jsonPath("$.records[2].errors[0]").value("邮箱重复"))
-                .andExpect(jsonPath("$.records[3].errors[0]").value("姓名不能为空"))
-                .andExpect(jsonPath("$.records[4].errors[0]").value("邮箱格式错误"))
-                .andExpect(jsonPath("$.records[5].name").value("孙七,实习"))
-                .andReturn().getResponse();
-        var task = json.readTree(response.getContentAsByteArray());
-        long id = task.get("id").asLong();
-        long uploadedAt = Instant.parse(task.get("uploadedAt").asString()).toEpochMilli();
-        assertThat(id).isPositive();
-        assertCounts(1, 6);
-        assertThat(db.queryForObject("""
-                SELECT count(*) FROM validation_task
-                WHERE id=? AND file_name='sample.csv' AND uploaded_at=?
-                  AND total_count=6 AND valid_count=3 AND invalid_count=3
-                """, Integer.class, id, uploadedAt)).isEqualTo(1);
-
-        var rows = task.get("records");
-        assertThat(rows.size()).isEqualTo(6);
-        var saved = db.queryForList("SELECT * FROM validation_record ORDER BY record_no");
-        for (int i = 0; i < 6; i++) {
-            var row = rows.get(i);
-            assertThat(row.get("recordNo").asInt()).isEqualTo(i + 1);
-            boolean valid = i == 0 || i == 1 || i == 5;
-            assertThat(row.get("valid").asBoolean()).isEqualTo(valid);
-            assertThat(row.get("errors").size()).isEqualTo(valid ? 0 : 1);
-            assertThat(((Number) saved.get(i).get("task_id")).longValue()).isEqualTo(id);
-            assertThat(((Number) saved.get(i).get("record_no")).intValue()).isEqualTo(i + 1);
-            assertThat(saved.get(i))
-                    .containsEntry("name", row.get("name").asString())
-                    .containsEntry("email", row.get("email").asString())
-                    .containsEntry("department", row.get("department").asString());
-            assertThat(json.readTree((String) saved.get(i).get("errors"))).isEqualTo(row.get("errors"));
-        }
+        assertSaved(Files.readAllBytes(Path.of("../samples/sample.csv")), 3, List.of(
+                new ExpectedRow("张三", "zhangsan@example.com", "研发", true),
+                new ExpectedRow("李四", "lisi@example.com", "测试", true),
+                new ExpectedRow("王五", "ZHANGSAN@example.com", "运营", false, "邮箱重复"),
+                new ExpectedRow("", "empty@example.com", "研发", false, "姓名不能为空"),
+                new ExpectedRow("赵六", "invalid-email", "财务", false, "邮箱格式错误"),
+                new ExpectedRow("孙七,实习", "sunqi@example.com", "研发", true)));
     }
 
     @Test
-    void wrongColumnCountAtEndRejectsTheWholeFile() throws Exception {
-        upload((HEADER + "\"张\n三\",a@b.c,\n  \n李四,d@e.f").getBytes(UTF_8))
+    void mixedThousandRowsKeepOrderAndDuplicateDetectionAcrossBatches() throws Exception {
+        var csv = new StringBuilder(HEADER);
+        var expected = new ArrayList<ExpectedRow>();
+        // 前 500 条按对排列。第一条缺姓名，第二条才占用该邮箱。
+        for (int i = 1; i <= 250; i++) {
+            String email = "User" + i + "@Example.com";
+            csv.append(" ,").append(email).append(",\n");
+            csv.append("\"员工").append(i).append(",实习\", ").append(email).append(" , 研发 \n");
+            expected.add(new ExpectedRow("", email, "", false, "姓名不能为空"));
+            expected.add(new ExpectedRow("员工" + i + ",实习", email, "研发", true));
+        }
+        // 第 501 条起重复前一批已合格的邮箱，空白行不占序号。
+        for (int i = 1; i <= 250; i++) {
+            String email = "user" + i + "@example.com";
+            csv.append("重复,").append(email).append(",运营\n  \n,, \n");
+            expected.add(new ExpectedRow("重复", email, "运营", false, "邮箱重复"));
+            expected.add(new ExpectedRow("", "", "", false, "姓名不能为空", "邮箱不能为空"));
+        }
+        assertThat(expected).hasSize(1000);
+        assertSaved(csv.toString().getBytes(UTF_8), 250, expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1000, 1001})
+    void acceptsEveryValidRowWithoutTruncation(int count) throws Exception {
+        var expected = new ArrayList<ExpectedRow>();
+        for (int i = 1; i <= count; i++) {
+            expected.add(new ExpectedRow("员工" + i, "p" + i + "@b.c", "", true));
+        }
+        assertSaved(validCsv(count), count, expected);
+    }
+
+    @Test
+    void allInvalidRowsAreSavedWithEveryErrorInOrder() throws Exception {
+        assertSaved((HEADER + ",, \n ,bad,运营\n李四, ,测试\n").getBytes(UTF_8), 0, List.of(
+                new ExpectedRow("", "", "", false, "姓名不能为空", "邮箱不能为空"),
+                new ExpectedRow("", "bad", "运营", false, "姓名不能为空", "邮箱格式错误"),
+                new ExpectedRow("李四", "", "测试", false, "邮箱不能为空")));
+    }
+
+    static Stream<Arguments> invalidUploads() {
+        byte[] badEncoding = (HEADER + "甲,a@b.c,\r\n?").getBytes(UTF_8);
+        badEncoding[badEncoding.length - 1] = (byte) 0xff;
+        return Stream.of(
+                Arguments.of(new byte[0], "EMPTY_FILE", null),
+                Arguments.of("\uFEFF\u00a0\n\t".getBytes(UTF_8), "EMPTY_FILE", null),
+                Arguments.of(badEncoding, "INVALID_ENCODING", 3),
+                Arguments.of("\nname,email".getBytes(UTF_8), "MISSING_HEADER", 2),
+                Arguments.of("name,email,email".getBytes(UTF_8), "DUPLICATE_HEADER", 1),
+                Arguments.of("name,email,department,id".getBytes(UTF_8), "UNEXPECTED_HEADER", 1),
+                Arguments.of((HEADER + "\"张\n三\",a@b.c,\n  \n李四,d@e.f").getBytes(UTF_8),
+                        "COLUMN_COUNT_MISMATCH", 5),
+                Arguments.of((HEADER + "甲,a@b.c,\n\"未闭合\n跨行").getBytes(UTF_8), "CSV_PARSE_ERROR", 3));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidUploads")
+    void rejectsEntireFileAndKeepsExistingHistory(byte[] input, String code, Integer line) throws Exception {
+        upload(validCsv(1)).andExpect(status().isCreated());
+        var tasks = db.queryForList("SELECT * FROM validation_task");
+        var rows = db.queryForList("SELECT * FROM validation_record");
+        var response = upload(input)
                 .andExpect(status().is(422))
-                .andExpect(jsonPath("$.code").value("COLUMN_COUNT_MISMATCH"))
-                .andExpect(jsonPath("$.message").isNotEmpty())
-                .andExpect(jsonPath("$.lineNumber").value(5));
-        assertCounts(0, 0);
+                .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.message").isNotEmpty());
+        if (line == null) {
+            response.andExpect(jsonPath("$.lineNumber").doesNotExist());
+        } else {
+            response.andExpect(jsonPath("$.lineNumber").value(line));
+        }
+        assertThat(db.queryForList("SELECT * FROM validation_task")).isEqualTo(tasks);
+        assertThat(db.queryForList("SELECT * FROM validation_record")).isEqualTo(rows);
     }
 
     @Test
@@ -129,12 +169,7 @@ class ValidationUploadTest {
 
     @Test
     void headerOnlyCreatesAnEmptyTask() throws Exception {
-        upload(HEADER.getBytes(UTF_8)).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.totalCount").value(0))
-                .andExpect(jsonPath("$.validCount").value(0))
-                .andExpect(jsonPath("$.invalidCount").value(0))
-                .andExpect(jsonPath("$.records").isEmpty());
-        assertCounts(1, 0);
+        assertSaved(HEADER.getBytes(UTF_8), 0, List.of());
     }
 
     @Test
@@ -146,19 +181,29 @@ class ValidationUploadTest {
         assertCounts(2, 2);
     }
 
-    @Test
-    void secondInsertFailureRollsBackTaskAndFirstRowButKeepsPreviousUpload() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {2, 501})
+    void failedInsertRollsBackAllBatchesAndKeepsPreviousUpload(int failureRow) throws Exception {
         upload((HEADER + "原记录,a@b.c,").getBytes(UTF_8)).andExpect(status().isCreated());
+        var tasks = db.queryForList("SELECT * FROM validation_task");
+        var rows = db.queryForList("SELECT * FROM validation_record");
         db.execute("""
-                CREATE TRIGGER fail_second_row BEFORE INSERT ON validation_record
-                WHEN NEW.record_no = 2
-                BEGIN SELECT RAISE(ABORT, 'force second insert failure'); END
-                """);
-        upload((HEADER + "张三,a@b.c,\n李四,d@e.f,").getBytes(UTF_8))
+                CREATE TRIGGER fail_insert BEFORE INSERT ON validation_record
+                WHEN NEW.record_no = %d
+                  AND (SELECT count(*) FROM validation_record WHERE task_id = NEW.task_id) = %d
+                BEGIN SELECT RAISE(ABORT, 'forced insert failure'); END
+                """.formatted(failureRow, failureRow - 1));
+        byte[] input = validCsv(failureRow);
+        upload(input)
                 .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("STORAGE_ERROR"))
                 .andExpect(jsonPath("$.message").isNotEmpty());
-        assertCounts(1, 1);
-        assertThat(db.queryForObject("SELECT name FROM validation_record", String.class)).isEqualTo("原记录");
+        assertThat(db.queryForList("SELECT * FROM validation_task")).isEqualTo(tasks);
+        assertThat(db.queryForList("SELECT * FROM validation_record")).isEqualTo(rows);
+
+        db.execute("DROP TRIGGER fail_insert");
+        upload(input).andExpect(status().isCreated()).andExpect(jsonPath("$.validCount").value(failureRow));
+        assertCounts(2, failureRow + 1);
     }
 
     @Test
@@ -207,6 +252,54 @@ class ValidationUploadTest {
         assertCounts(2, 2);
         assertThat(db.queryForList("SELECT name FROM validation_record ORDER BY task_id", String.class))
                 .containsExactly("原记录", "恢复后");
+    }
+
+    private byte[] validCsv(int count) {
+        var csv = new StringBuilder(HEADER);
+        for (int i = 1; i <= count; i++) {
+            csv.append("员工").append(i).append(",p").append(i).append("@b.c,\n");
+        }
+        return csv.toString().getBytes(UTF_8);
+    }
+
+    private record ExpectedRow(String name, String email, String department, boolean valid, String... errors) {}
+
+    private void assertSaved(byte[] input, int validCount, List<ExpectedRow> expected) throws Exception {
+        int total = expected.size();
+        var response = upload(input).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.fileName").value("sample.csv"))
+                .andExpect(jsonPath("$.totalCount").value(total))
+                .andExpect(jsonPath("$.validCount").value(validCount))
+                .andExpect(jsonPath("$.invalidCount").value(total - validCount))
+                .andExpect(jsonPath("$.records").isArray())
+                .andReturn().getResponse();
+        var task = json.readTree(response.getContentAsByteArray());
+        long id = task.get("id").asLong();
+        long uploadedAt = Instant.parse(task.get("uploadedAt").asString()).toEpochMilli();
+        assertThat(id).isPositive();
+        assertCounts(1, total);
+        assertThat(db.queryForObject("""
+                SELECT count(*) FROM validation_task
+                WHERE id=? AND file_name='sample.csv' AND uploaded_at=?
+                  AND total_count=? AND valid_count=? AND invalid_count=?
+                """, Integer.class, id, uploadedAt, total, validCount, total - validCount)).isEqualTo(1);
+
+        var rows = task.get("records");
+        assertThat(rows.size()).isEqualTo(total);
+        var saved = db.queryForList("SELECT * FROM validation_record ORDER BY record_no");
+        for (int i = 0; i < total; i++) {
+            var row = expected.get(i);
+            var fields = Map.of("recordNo", i + 1, "name", row.name(), "email", row.email(),
+                    "department", row.department(), "valid", row.valid(), "errors", row.errors());
+            assertThat(rows.get(i)).as("响应第 %d 条", i + 1).isEqualTo(json.valueToTree(fields));
+            var record = saved.get(i);
+            assertThat(((Number) record.get("task_id")).longValue()).isEqualTo(id);
+            assertThat(((Number) record.get("record_no")).intValue()).isEqualTo(i + 1);
+            assertThat(record).as("入库第 %d 条", i + 1).containsEntry("name", row.name())
+                    .containsEntry("email", row.email()).containsEntry("department", row.department());
+            assertThat(json.readTree((String) record.get("errors"))).as("第 %d 条错误", i + 1)
+                    .isEqualTo(json.valueToTree(row.errors()));
+        }
     }
 
     private ResultActions upload(byte[] content) throws Exception {

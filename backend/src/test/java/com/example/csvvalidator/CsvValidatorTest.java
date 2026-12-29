@@ -4,14 +4,17 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CsvValidatorTest {
     private static final String HEADER = "name,email,department\n";
@@ -59,6 +62,18 @@ class CsvValidatorTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"Σ@b.c, ς@b.c", "ς@b.c, σ@B.C", "a@Σ.c, A@ς.C", "İ@b.c, i@b.c"})
+    void ignoresUnicodeCaseWithoutChangingTheOriginalAddresses(String first, String duplicate) {
+        String data = HEADER + "," + duplicate + ",\n甲, " + first + " ,\n乙," + duplicate + ",";
+        assertThat(parse(data)).containsExactly(
+                new ValidationRecord(1, "", duplicate, "", List.of("姓名不能为空")),
+                new ValidationRecord(2, "甲", first, "", List.of()),
+                new ValidationRecord(3, "乙", duplicate, "", List.of("邮箱重复")));
+        assertThat(parse(HEADER + "丙," + duplicate + ",")).containsExactly(
+                new ValidationRecord(1, "丙", duplicate, "", List.of()));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"\u00A0", "\u2007", "\u202F"})
     void unicodeWhitespaceDoesNotReserveAnEmail(String space) {
         var rows = parse(HEADER + space + ",a@b.c,\n李四,a@b.c,\n张三," + space + ",\n王五,A@B.C,");
@@ -92,22 +107,57 @@ class CsvValidatorTest {
     }
 
     @Test
+    void acceptsPaddingBeforeQuotesAndPreservesLiteralQuotesInUnquotedText() {
+        String csv = "  \"name\" ,\t\"email\",department\r\n"
+                + "  \"孙七,实习\" , \"a@b.c\" , \t\"研发\"\"一组\"\r\n"
+                + "李\"四,b@b.c,产品\r\n"
+                + "  \"跨\r\n \r\n行\",c@b.c,\"\"\r\n";
+        assertThat(parse(csv)).containsExactly(
+                new ValidationRecord(1, "孙七,实习", "a@b.c", "研发\"一组", List.of()),
+                new ValidationRecord(2, "李\"四", "b@b.c", "产品", List.of()),
+                new ValidationRecord(3, "跨\r\n \r\n行", "c@b.c", "", List.of()));
+    }
+
+    @Test
     void headerOnlyIsSuccessful() {
         assertThat(parse(HEADER + "  \n")).isEmpty();
     }
 
+    static Stream<Arguments> malformedFiles() {
+        return Stream.of(
+                Arguments.of("", "EMPTY_FILE", null),
+                Arguments.of("\uFEFF \n\t\u2007", "EMPTY_FILE", null),
+                Arguments.of("\n \r\nname,email", "MISSING_HEADER", 3L),
+                Arguments.of("Name,email,department", "MISSING_HEADER", 1L),
+                Arguments.of("name,email,\u00A0email ", "DUPLICATE_HEADER", 1L),
+                Arguments.of("\rname,email,department,other", "UNEXPECTED_HEADER", 2L),
+                Arguments.of(HEADER + "张三,a@b.c", "COLUMN_COUNT_MISMATCH", 2L),
+                Arguments.of(HEADER + "张三,a@b.c,,", "COLUMN_COUNT_MISMATCH", 2L),
+                Arguments.of(HEADER + "\"\"", "COLUMN_COUNT_MISMATCH", 2L),
+                Arguments.of(HEADER + " \t\" \" ", "COLUMN_COUNT_MISMATCH", 2L),
+                Arguments.of(HEADER + "\"未闭合,a@b.c,研发", "CSV_PARSE_ERROR", 2L),
+                Arguments.of(HEADER + "\n  \"甲\"多余字符,a@b.c,研发", "CSV_PARSE_ERROR", 3L));
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"", " \n\t", "name,email", "Name,email,department",
-            "name,email,email", "name,email,department,other", HEADER + "张三,a@b.c",
-            HEADER + "张三,a@b.c,,", HEADER + "\"\"", HEADER + "\"未闭合,a@b.c,研发"})
-    void rejectsMalformedFiles(String input) {
-        assertThatThrownBy(() -> parse(input)).isInstanceOf(CsvFormatException.class);
+    @MethodSource("malformedFiles")
+    void rejectsMalformedFiles(String input, String code, Long line) {
+        var error = assertThrows(CsvFormatException.class, () -> parse(input));
+        assertThat(error.code).isEqualTo(code);
+        assertThat(error.lineNumber).isEqualTo(line);
+        if (line != null) {
+            assertThat(error.getMessage()).contains("第 " + line + " 行");
+        }
     }
 
     @Test
     void rejectsInvalidUtf8InsteadOfReplacingBytes() {
-        assertThatThrownBy(() -> validator.validate(new byte[]{(byte) 0xff}))
-                .isInstanceOf(CsvFormatException.class).hasMessageContaining("UTF-8");
+        byte[] bytes = (HEADER + "甲,a@b.c,\r\n乙,b@b.c,?").getBytes(UTF_8);
+        bytes[bytes.length - 1] = (byte) 0xff;
+        var error = assertThrows(CsvFormatException.class, () -> validator.validate(bytes));
+        assertThat(error.code).isEqualTo("INVALID_ENCODING");
+        assertThat(error.lineNumber).isEqualTo(3L);
+        assertThat(error.getMessage()).contains("第 3 行", "UTF-8");
     }
 
     private List<ValidationRecord> parse(String csv) {
