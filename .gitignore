@@ -26,4 +26,6 @@
 # 名单和导出可能包含个人信息
 *.[cC][sS][vV]
 !/samples/sample.csv
+!/samples/header-only.csv
+!/samples/missing-column.csv
 !/backend/src/test/resources/**/*.csv
