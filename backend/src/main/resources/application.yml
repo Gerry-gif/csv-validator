@@ -4,3 +4,12 @@ server:
 
 app:
   data-dir: ${CSV_VALIDATOR_DATA_DIR:${user.home}/.csv-validator}
+
+spring:
+  transaction:
+    # SQLite 的 COMMIT 遇读锁失败后事务仍开放，必须先回滚再恢复自动提交。
+    rollback-on-commit-failure: true
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql

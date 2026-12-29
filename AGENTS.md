@@ -22,6 +22,7 @@
 | 后端测试与打包 | `(cd backend && ./mvnw test)`、`(cd backend && ./mvnw clean package)` |
 | 后端开发服务 | `(cd backend && ./mvnw spring-boot:run)` |
 | 前端依赖与开发服务 | `(cd frontend && npm ci && npm run dev)` |
+| 前端交互测试 | `(cd frontend && npm test)` |
 | 类型检查与构建 | `(cd frontend && npm run type-check)`、`(cd frontend && npm run build)` |
 
 - 按改动范围执行验证。核心规则用明确预期的参数化测试，接口覆盖成功与失败。持久化测试使用独立临时 SQLite 文件，验证真实写入失败后的完整回滚。
