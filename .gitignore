@@ -1,0 +1,29 @@
+# 本地工具、编辑器及环境配置
+/.tools/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+
+# 构建产物和依赖
+/backend/target/
+/frontend/node_modules/
+/frontend/dist/
+*.tsbuildinfo
+
+# 本地历史及 SQLite 临时文件
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# 名单和导出可能包含个人信息
+*.[cC][sS][vV]
+!/samples/sample.csv
+!/backend/src/test/resources/**/*.csv
