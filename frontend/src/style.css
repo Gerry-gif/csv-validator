@@ -25,6 +25,11 @@ header { background: white; border-bottom: 1px solid var(--line); }
 }
 .brand { font-size: 18px; font-weight: 650; gap: 12px; }
 .local { color: var(--muted); font-size: 13px; }
+a { color: var(--blue); text-decoration: none; }
+nav { height: 100%; margin: 0 auto 0 44px; display: flex; gap: 26px; }
+nav a { display: grid; align-items: center; color: var(--muted); border-bottom: 2px solid transparent; }
+nav a:hover { color: var(--blue); }
+nav a[aria-current] { color: var(--blue); border-color: currentColor; font-weight: 600; }
 .logo, .tile {
   width: 36px;
   height: 36px;
@@ -134,7 +139,17 @@ dd { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .pass { --accent: #087652; --tint: #e3f7ef; }
 .fail { --accent: #b6343c; --tint: #ffeded; }
 .details { overflow: hidden; }
-.details h2 { padding: 18px 22px; }
+.toolbar { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 16px 22px; }
+.toolbar button, .error button { min-width: 0; padding: 7px 13px; font-weight: 500; }
+.error button { margin-left: auto; flex: none; }
+.details .error { margin: 0 20px 16px; }
+.filters { display: flex; background: #f0f3f8; border-radius: 8px; padding: 3px; }
+.filters button { background: transparent; color: var(--muted); padding: 5px 14px; border-radius: 6px; }
+.filters button[aria-pressed=true] { background: white; color: var(--blue); box-shadow: 0 1px 4px #142e5724; }
+.exports { display: flex; margin-left: auto; gap: 10px; }
+.exports button { background: white; color: var(--blue); border: 1px solid #bfd1f7; gap: 6px; }
+.exports button:disabled { opacity: .65; cursor: wait; }
+.toolbar button:hover:enabled { background: var(--tint); color: var(--blue); }
 .table-scroll { overflow: auto; max-height: 65vh; }
 table { border-spacing: 0; table-layout: fixed; width: 100%; min-width: 780px; }
 th, td { text-align: left; padding: 13px 12px; }
@@ -168,9 +183,31 @@ tbody tr:hover { background: #f8faff; }
 }
 .empty { text-align: center; padding: 18px 20px 42px; }
 
+/* 历史记录 */
+.back, .log-line a { display: inline-flex; align-items: center; gap: 6px; }
+.back:hover, .log-line a:hover { text-decoration: underline; }
+.back { margin-bottom: 12px; }
+.compact.saved { gap: 14px; margin-top: 20px; flex-direction: row; align-items: center; }
+.log { margin-top: 20px; overflow: hidden; }
+.log .empty { padding: 42px 20px; }
+.log-line {
+  display: grid;
+  grid-template-columns: 2fr 1.3fr repeat(3, .65fr) 90px;
+  gap: 12px;
+  align-items: center;
+  padding: 18px 22px;
+  font-variant-numeric: tabular-nums;
+}
+.log-header { padding-block: 12px; background: #f8faff; color: #52647c; font-size: 13px; }
+.log-line + .log-line { border-top: 1px solid var(--line); }
+.log-line strong { overflow-wrap: anywhere; }
+.log-line time { color: var(--muted); font-size: 13px; }
+.log-line :is(.pass, .fail) { color: var(--accent); }
+.log-line small { display: none; }
+
 /* 窄屏将同一行的邮箱和错误移到下方，保留表头供辅助技术读取。 */
 @media (max-width: 900px) {
-  .details h2 { border-bottom: 1px solid var(--line); }
+  .toolbar { border-bottom: 1px solid var(--line); }
   table, tbody { display: block; min-width: 0; }
   thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   tbody tr {
@@ -196,6 +233,8 @@ tbody tr:hover { background: #f8faff; }
   .container { width: calc(100% - 32px); }
   main { padding: 24px 0; }
   h1 { font-size: 22px; }
+  .bar { height: auto; padding-top: 12px; flex-wrap: wrap; }
+  nav { width: 100%; height: 44px; margin: 4px 0 0; order: 3; }
   .brand { font-size: 16px; gap: 8px; }
   .local { font-size: 12px; gap: 4px; }
   form, .compact { padding: 14px; }
@@ -215,4 +254,16 @@ tbody tr:hover { background: #f8faff; }
   dt { font-size: 13px; gap: 6px; }
   dt .tile { width: auto; height: auto; background: transparent; }
   dd { font-size: 23px; }
+  .toolbar { padding: 14px; gap: 12px; }
+  .toolbar h2 { font-size: 15px; }
+  .filters { margin-left: auto; }
+  .filters button { padding: 5px 9px; font-size: 13px; }
+  .exports { width: 100%; }
+  .exports button { flex: 1; padding-inline: 4px; }
+  .log-line { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 16px; }
+  .log-header { display: none; }
+  .log-line strong { grid-column: span 2; }
+  .log-line time { grid-column: 1 / -1; }
+  .log-line a { grid-area: 1 / 3; justify-self: end; }
+  .log-line small { display: inline; }
 }

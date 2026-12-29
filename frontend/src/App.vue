@@ -1,15 +1,28 @@
 <script setup lang="ts">
-import { ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, onUnmounted } from 'vue'
 import Icon from './Icon.vue'
 import ValidationResults from './ValidationResults.vue'
+import HistoryView from './HistoryView.vue'
 import { validateFile, type ValidationResult } from './validation'
 import './style.css'
 
+const route = ref(location.hash)
+const historyOpen = computed(() => route.value.startsWith('#/history'))
+const taskId = computed(() => route.value.match(/^#\/(?:history|result)\/(\d+)$/)?.[1])
 const file = shallowRef<File>()
 const result = shallowRef<ValidationResult>()
 const error = ref('')
 const processing = ref(false)
 const dragging = ref(false)
+
+function navigate() {
+  route.value = location.hash
+  error.value = ''
+  result.value = undefined
+  file.value = undefined
+}
+window.addEventListener('hashchange', navigate)
+onUnmounted(() => window.removeEventListener('hashchange', navigate))
 
 function select(files: FileList | null) {
   dragging.value = false
@@ -18,6 +31,7 @@ function select(files: FileList | null) {
     error.value = '请一次选择一个 .csv 文件。'
     return
   }
+  if (result.value) history.replaceState(null, '', '#/')
   result.value = undefined
   error.value = ''
   file.value = files[0]
@@ -33,9 +47,14 @@ async function submit() {
   if (!file.value || processing.value || result.value) return
   processing.value = true
   error.value = ''
+  const selected = file.value
   try {
-    result.value = await validateFile(file.value)
+    const saved = await validateFile(selected)
+    if (file.value !== selected) return
+    result.value = saved
+    history.replaceState(null, '', '#/result/' + saved.id)
   } catch (reason) {
+    if (file.value !== selected) return
     error.value = reason instanceof Error ? reason.message : '上传失败，请检查文件后重试。'
   } finally {
     processing.value = false
@@ -47,11 +66,18 @@ async function submit() {
   <header>
     <div class="container bar">
       <span class="brand"><span class="logo"><Icon name="brand" /></span>CSV 数据校验台</span>
+      <nav aria-label="主导航">
+        <a href="#/" :aria-current="!historyOpen ? 'page' : undefined">校验工作台</a>
+        <a href="#/history" :aria-current="historyOpen ? 'page' : undefined">历史记录</a>
+      </nav>
       <span class="local"><Icon name="shield" />本地处理</span>
     </div>
   </header>
 
-  <main class="container">
+  <main v-if="historyOpen || taskId" class="container">
+    <HistoryView :key="route" :task-id="taskId" :from-history="historyOpen" />
+  </main>
+  <main v-else class="container">
     <h1>人员名单校验</h1>
     <p v-if="!result" class="intro">上传 CSV 名单，检查必填项、邮箱格式和重复邮箱。</p>
 

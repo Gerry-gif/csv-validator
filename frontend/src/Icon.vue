@@ -1,5 +1,7 @@
 <script setup lang="ts">
 const paths = {
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  back: 'M20 12H4l7-7m-7 7 7 7',
   brand: 'M20 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h5M3 9h17M9 9v11M3 14.5h6M14 17l3 3 5-6',
   shield: 'M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM8.5 12l2.5 2.5 4.5-5',
   arrow: 'M4 12h16m-7-7 7 7-7 7',

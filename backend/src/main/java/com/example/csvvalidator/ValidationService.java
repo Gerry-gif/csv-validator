@@ -1,6 +1,7 @@
 package com.example.csvvalidator;
 
 import java.time.Instant;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -25,5 +26,13 @@ class ValidationService {
             repository.insertRecords(id, rows);
             return new ValidationResult(id, fileName, uploadedAt, rows.size(), valid, rows.size() - valid, rows);
         });
+    }
+
+    List<ValidationSummary> history() {
+        return repository.listTasks();
+    }
+
+    ValidationResult detail(long id) {
+        return repository.findTask(id);
     }
 }
